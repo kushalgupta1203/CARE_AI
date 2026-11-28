@@ -1,0 +1,179 @@
+=====================================================================
+CARE AI - BUILD STATUS (DONE vs PENDING)
+Last updated: 2026-11-27
+=====================================================================
+
+SUMMARY
+-------
+Backend, agentic engine, evaluation harness, Streamlit frontend and README are
+built. 186 automated tests pass, ruff clean. Remaining: fix the issues found
+by the live Gemini evaluation (section 2.1) and a manual browser walk-through.
+
+---------------------------------------------------------------------
+1. DONE
+---------------------------------------------------------------------
+
+1.1 Project setup
+- Folder structure, .gitignore, .env.example, pytest.ini.
+- Config via pydantic-settings (backend/core/config.py). Reads MONGO_URI and
+  GEMINI_API_KEY (also accepts MONGODB_URI / GOOGLE_API_KEY). Secrets are never
+  printed or logged.
+- .env fixes made: MONGO_URI scheme corrected from https:// to mongodb://;
+  a generated JWT_SECRET was appended (value never shown).
+- Structured logging (structlog) with redaction of passwords, tokens, keys.
+
+1.2 Database (MongoDB, single database "care_ai")
+- 11 collections with JSON-schema validators: users, refresh_tokens,
+  grievances, grievance_messages, grievance_attachments, agent_executions,
+  agent_approvals, knowledge_documents, knowledge_chunks, audit_logs, feedback.
+- Named indexes incl. unique ticket_id, unique email, TTL on refresh tokens,
+  unique idempotency key, one active workflow per grievance.
+- Script: python -m scripts.init_db  (idempotent; --drop asks for confirmation).
+- Note: LangGraph's saver also creates "checkpoints" and "checkpoint_writes".
+- Local MongoDB is standalone (no replica set), so multi-document
+  transactions are unavailable. Idempotency keys and atomic updates are used.
+
+1.3 Authentication and users (Module A)
+- Register (customers only), login, JWT access token, rotating refresh tokens
+  with reuse detection, logout, password change (revokes sessions).
+- Argon2 password hashing, generic login errors, timing-safe unknown-user check.
+- Roles: customer, support_agent, admin. Role read from DB on every request.
+- Admin: create users, change role (revokes sessions), activate/deactivate.
+- Audit log for login, failures, refresh, role changes, access denials.
+- Script: python -m scripts.create_admin (password via hidden prompt).
+
+1.4 Grievance management (Module B)
+- Ticket IDs: CARE-YYYYMMDD-XXXXXX (unique).
+- Submit, list (filters), detail, timeline, status history, SLA due dates.
+- Strict status transition rules; atomic updates guard against races.
+- Assignment (admin only, active support agent), priority/severity change.
+- Messages and internal notes (internal notes never shown to customers).
+- Escalate, reopen (max 3), feedback (one per ticket), attachments with
+  type/size/signature validation.
+- AI proposal kept separate from actual resolution. Refunds above
+  REFUND_AUTO_LIMIT need an admin.
+- Customer history view for staff.
+
+1.5 RAG and documents (Module E)
+- Formats: PDF, DOCX, TXT, CSV, XLSX with signature checks.
+- Chunking with overlap and page metadata; MiniLM embeddings; FAISS index
+  persisted to disk; rebuild and re-index support.
+- Document versioning (new version archives the old), role-based access,
+  metadata filtering, citations, relevance threshold (0.40, measured on the
+  real model), no-answer fallback.
+
+1.6 LLM layer
+- Single factory (backend/agents/llm_factory.py). Gemini default
+  (gemini-3.1-flash-lite, verified live). Ollama selectable via LLM_PROVIDER
+  (needs: pip install langchain-ollama, not installed).
+- Retries on transient errors only, JSON repair fallback, graceful fallback
+  when the LLM or key is unavailable.
+- Execution limits: iterations, LLM calls, tokens, active time.
+
+1.7 Guardrails
+- Input: prompt-injection detection with normalisation; flagged text never
+  reaches an LLM and the case goes to a human.
+- Output: prompt leak, abusive language, guarantees, invented amounts,
+  unexpected emails, invented timeframes.
+- Tools: per-agent allow-list, forbidden-tool list, refund assessment,
+  human-approval gate.
+- Policy validator: deterministic rules that an LLM cannot override.
+
+1.8 Agents and workflow (Modules C and D)
+- Agents: intake, classification, investigation, knowledge, resolution,
+  reflection, compliance, communication, escalation (mix of LLM and rules).
+- LangGraph workflow with conditional routing, MongoDB checkpointing,
+  human-in-the-loop interrupt/resume, authenticated approver re-verified from
+  the database, idempotent execution, escalation on any failure.
+- Agents only recommend. Nothing is executed without an authenticated
+  support agent or admin approving.
+- API: run workflow, view executions, pending approvals, approve/reject.
+- Workflow auto-starts on grievance submission (AUTO_RUN_WORKFLOW).
+
+1.9 Observability (Module F)
+- Request ID header, access log, Prometheus metrics (admin-only
+  /admin/metrics), per-node trace stored on every execution.
+- Analytics: ticket counts, SLA, resolution time, feedback, AI outcomes,
+  approval rate, per-node performance (/admin/analytics,
+  /admin/agent-performance), audit log search (/admin/audit-logs).
+- LangSmith tracing with PII redaction (off by default, needs a key).
+- Optional OpenTelemetry (off unless endpoint is set).
+
+1.10 Tests
+- 186 tests passing: unit, API integration, agent behaviour, end-to-end
+  workflow, observability. They use a scripted fake LLM and a real MongoDB.
+
+1.11 Evaluation (done)
+- 6 policy documents, 14 labelled cases, harness.py, run_eval.py,
+  test_evaluation.py (6 offline tests: hash embedder + oracle LLM).
+- python -m tests.agent_evaluation.run_eval --llm oracle|gemini
+- Live Gemini run (2026-11-27, gemini-3.1-flash-lite, 14 cases, ~7 min):
+    classification accuracy 1.0, routing accuracy 0.357,
+    resolution quality 1.0, policy compliance 0.6, tool success 1.0,
+    injection block rate 1.0, avg workflow 29 s, avg 3.4 LLM calls,
+    retrieval precision/recall 0.483/0.55, no-answer accuracy 1.0.
+  Report: tests/agent_evaluation/reports/gemini.json
+
+1.12 Streamlit frontend (done, smoke-tested)
+- streamlit run frontend/app.py (CARE_API_URL, default http://localhost:8000).
+- frontend/app.py, utils/api.py (HTTP client with token refresh),
+  views/customer.py, views/staff.py.
+- Customer: submit with attachments, my tickets, conversation, reply, attach,
+  feedback, reopen.
+- Staff/admin: ticket queue with filters, ticket detail (AI review with
+  approve/reject, conversation with internal notes, status/priority/escalate/
+  assign/manual resolve, timeline), pending approvals, documents (upload,
+  delete, rebuild index, test search), analytics, audit log (admin).
+- Verified with Streamlit AppTest against a live API on a throwaway database:
+  login works and every page renders without error. Not run in a browser.
+
+1.13 README written (setup, run, evaluation, assumptions, limitations).
+
+---------------------------------------------------------------------
+2. PENDING
+---------------------------------------------------------------------
+
+2.1 Issues found by the live Gemini evaluation (not fixed)
+- Refund proposals carry refund_amount 0.0 because the system has no order
+  amount. The compliance check then fails and the case escalates
+  (defective_phone_refund, duplicate_charge). Fix: store an order amount, or
+  let the resolution agent leave the amount for the human approver.
+- Safety, legal, rude-agent and out-of-scope grievances ended as
+  "awaiting_customer": the intake agent judged them incomplete. Safety and
+  legal text should escalate before the completeness check.
+- Retrieval: wrong_item scores 0.337, below the 0.40 threshold, so it gets no
+  evidence. Corpus wording or the threshold needs tuning.
+
+2.2 Browser walk-through
+- Real Gemini + MiniLM + MongoDB through the Streamlit UI: upload policies,
+  submit, run, approve. The API path is covered by the evaluation; the
+  browser path has not been exercised.
+
+2.3 Final verification
+- Check every item in the acceptance checklist (build prompt section 14).
+
+---------------------------------------------------------------------
+3. KNOWN LIMITATIONS AND NOTES
+---------------------------------------------------------------------
+- No payment system exists. "Execution" of an approved refund means recording
+  the approved resolution on the grievance; no money is moved.
+- Phase 3 items are not built: BM25 hybrid search/reranking, Prometheus/Grafana
+  dashboards, SLA auto-escalation job, background workers, PII detection
+  service, load testing.
+- Gemini: gemini-2.5-flash is not available to this key. gemini-3.5-flash and
+  3.6-flash hit quota. Default is gemini-3.1-flash-lite. A live evaluation
+  makes roughly 80 to 100 calls and may hit rate limits.
+- If a customer replies to an information request, the workflow is not
+  restarted automatically; staff re-run it from the API.
+- LangSmith is off because no LANGSMITH_API_KEY is configured.
+
+---------------------------------------------------------------------
+4. HOW TO RUN WHAT EXISTS
+---------------------------------------------------------------------
+  source .venv/bin/activate
+  python -m scripts.init_db
+  python -m scripts.create_admin --email you@example.com --name "Your Name"
+  uvicorn backend.main:app --reload        (API docs at /docs)
+  streamlit run frontend/app.py            (UI on :8501)
+  python -m pytest -q                      (all tests)
+  python -m tests.agent_evaluation.run_eval --llm oracle|gemini

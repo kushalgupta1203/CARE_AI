@@ -1,0 +1,81 @@
+
+# ==========================================
+# CARE AI - Python 3.12 Dependencies
+# ==========================================
+
+# 1. BACKEND
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+email-validator
+httpx
+aiofiles
+orjson
+
+# 2. AUTHENTICATION & SECURITY
+PyJWT[crypto]
+pwdlib[argon2]
+cryptography
+
+# 3. DATABASE
+pymongo
+langgraph-checkpoint-mongodb
+
+# 4. FRONTEND
+streamlit
+requests
+
+# 5. LANGCHAIN & LANGGRAPH
+langchain
+langchain-core
+langchain-community
+langchain-text-splitters
+langgraph
+langchain-google-genai
+
+# 6. AI GUARDRAILS & VALIDATION
+guardrails-ai
+json-repair
+tenacity
+
+# 7. RAG & VECTOR DATABASE
+faiss-cpu
+sentence-transformers
+langchain-huggingface
+
+# 8. DOCUMENT PROCESSING
+pypdf
+PyMuPDF
+python-docx
+python-pptx
+openpyxl
+pandas
+beautifulsoup4
+lxml
+
+# 9. OBSERVABILITY
+langsmith
+structlog
+prometheus-client
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-instrumentation-fastapi
+opentelemetry-exporter-otlp
+
+# 10. TESTING
+pytest
+pytest-asyncio
+pytest-cov
+pytest-mock
+
+# 11. CODE QUALITY
+ruff
+black
+mypy
+
+# 12. DEVELOPMENT UTILITIES
+python-dotenv
+ipykernel
+jupyter

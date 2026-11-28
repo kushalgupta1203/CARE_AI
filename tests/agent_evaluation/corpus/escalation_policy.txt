@@ -1,0 +1,5 @@
+Escalation Policy
+
+The following grievances must be escalated immediately to a senior team member and must not be resolved by an automated recommendation: any safety incident such as overheating, fire, smoke, burns or injury; any legal threat or mention of a lawyer or lawsuit; any allegation of fraud; and any request to speak to a manager.
+
+A customer who has raised three or more grievances about the same issue is escalated automatically. Escalated cases are reviewed by a senior agent.

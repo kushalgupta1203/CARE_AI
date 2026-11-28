@@ -1,0 +1,7 @@
+Billing FAQ
+
+Duplicate charges: if a customer was charged twice for the same order, the duplicate charge is refunded in full once the two transactions are verified. Refunds for duplicate charges reach the card within the following billing cycle.
+
+Disputed invoices: customers can ask for an itemised invoice. Incorrect charges on an invoice are corrected and the difference is credited to the account.
+
+Subscriptions: a subscription can be cancelled at any time. Charges already billed for the current period are not refunded unless the cancellation was requested before the renewal date.

@@ -1,0 +1,168 @@
+=====================================================================
+CARE AI - QUICK REFERENCE
+=====================================================================
+
+WHAT IT IS
+  Customer grievance system. AI agents recommend a resolution with policy
+  citations. A human (support agent or admin) must approve. Nothing is
+  executed without that approval.
+  Stack: FastAPI, LangGraph, MongoDB, FAISS, Gemini, Streamlit. Python 3.12.
+
+---------------------------------------------------------------------
+START IT
+---------------------------------------------------------------------
+  source .venv/bin/activate
+  pip install -r requirements.txt
+  cp .env.example .env          # set MONGO_URI, GEMINI_API_KEY, JWT_SECRET (32+ chars)
+  python -m scripts.init_db
+  python -m scripts.create_admin --email you@example.com --name "Your Name"
+  uvicorn backend.main:app --reload      -> http://localhost:8000  (docs: /docs)
+  streamlit run frontend/app.py          -> http://localhost:8501
+  Use ONE uvicorn worker (FAISS + background tasks are per process).
+
+---------------------------------------------------------------------
+COMMANDS
+---------------------------------------------------------------------
+  python -m pytest -q                                   all tests
+  python -m pytest tests/unit -q                        no DB needed
+  python -m pytest -k name -q                           by keyword
+  ruff check .                                          lint
+  python -m tests.agent_evaluation.run_eval --llm oracle     wiring, no API calls
+  python -m tests.agent_evaluation.run_eval --llm gemini     real model, ~80-100 calls
+  python -m tests.agent_evaluation.run_eval --llm gemini --case wrong_item
+  python -m scripts.init_db --drop                      wipe DB (asks to confirm)
+
+---------------------------------------------------------------------
+ROLES
+---------------------------------------------------------------------
+  customer       submit, track, reply, reopen (max 3), feedback (once)
+  support_agent  queue, notes, status/priority, run AI, approve/reject
+                 (refunds above REFUND_AUTO_LIMIT need admin)
+  admin          all of the above + assign, users, documents, audit, metrics
+  Only admins create staff (POST /users). Public register = customer only.
+
+---------------------------------------------------------------------
+STATUS FLOW
+---------------------------------------------------------------------
+  submitted         -> under_review, escalated, rejected
+  under_review      -> awaiting_customer, pending_approval, escalated, resolved, rejected
+  awaiting_customer -> under_review, escalated, closed
+  pending_approval  -> under_review, resolved, escalated, rejected
+  escalated         -> under_review, resolved, rejected
+  resolved          -> closed, reopened
+  closed            -> reopened
+  reopened          -> under_review, escalated
+  rejected          -> reopened, closed
+  Staff cannot set resolved/reopened via the plain status endpoint.
+  SLA: critical 4h, high 24h, medium 72h, low 120h.
+  Ticket id: CARE-YYYYMMDD-XXXXXX
+
+---------------------------------------------------------------------
+WORKFLOW (LangGraph, 17 nodes)
+---------------------------------------------------------------------
+  intake -> classification -> investigation -> knowledge(RAG) -> resolution
+         -> reflection -> compliance -> request_approval -> await_approval
+         -> execute | reject -> notify -> END
+  Side exits: ask_info (incomplete) and escalate (any error / risk).
+
+  Escalates when: injection flagged, safety/legal/fraud/manager-request
+  words (risk_flags, checked before completeness), classification confidence < 0.5,
+  severity or priority critical, reopened >= 2, repeat issue >= 3,
+  no policy evidence, proposal = escalate, compliance failed, any error
+  or budget limit.
+
+  LLM used by : intake, classification, resolution, reflection,
+                compliance review, communication
+  Rules only  : investigation, knowledge, escalation, compliance rules
+
+---------------------------------------------------------------------
+LIMITS (defaults)
+---------------------------------------------------------------------
+  steps 15 | LLM calls 20 | tokens 50000 | active time 120 s
+  REFUND_AUTO_LIMIT 100 | access token 30 min | refresh 7 days
+  upload max 10 MB (png jpg jpeg pdf txt for tickets;
+                    pdf docx txt csv xlsx for documents)
+  RAG: chunk 800 / overlap 120 / top-k 4 / min cosine 0.40
+  MiniLM all-MiniLM-L6-v2, 384 dim. Default LLM gemini-3.1-flash-lite.
+
+---------------------------------------------------------------------
+GUARDRAILS (6 layers)
+---------------------------------------------------------------------
+  1 input        injection patterns, NFKC + zero-width stripping
+  2 isolation    customer text inside <customer_text> tags
+  3 tools        per-agent allow-list + forbidden list (no refunds, no deletes)
+  4 approval     require_human_approval; approver re-verified in DB
+  5 output       no leaks, abuse, promises, invented amounts/emails/timeframes
+  6 policy       deterministic validator is final; LLM can only add concerns
+  Flagged text is stored but never sent to an LLM; a human gets the case.
+
+---------------------------------------------------------------------
+KEY ENDPOINTS
+---------------------------------------------------------------------
+  POST /auth/login | /auth/refresh | /auth/register
+  POST /grievances                         (customer; starts AI automatically)
+  GET  /grievances/{ticket}                GET .../timeline  .../messages
+  POST /agent/grievances/{t}/run           (staff; Idempotency-Key optional)
+  GET  /agent/approvals/pending
+  GET  /agent/executions/{id}              full step trace
+  POST /agent/grievances/{t}/decision      {"approve": true, "comment": "..."}
+  POST /documents  (admin, multipart)      POST /documents/search
+  GET  /admin/analytics | /admin/audit-logs | /admin/metrics | /health
+  Errors: 401 auth, 403 role/limit, 404 not found/not yours, 409 conflict,
+          422 rule violation, 503 DB down.
+
+---------------------------------------------------------------------
+COLLECTIONS (MongoDB db: care_ai)
+---------------------------------------------------------------------
+  users, refresh_tokens, grievances, grievance_messages,
+  grievance_attachments, agent_executions, agent_approvals,
+  knowledge_documents, knowledge_chunks, audit_logs, feedback
+  (+ checkpoints, checkpoint_writes from LangGraph)
+
+---------------------------------------------------------------------
+DEBUG ONE TICKET
+---------------------------------------------------------------------
+  1 GET /grievances/{t}                       status + history
+  2 GET /agent/grievances/{t}/executions      outcome, degraded, error
+  3 GET /agent/executions/{id}                steps: time, LLM calls, tools
+  4 GET /admin/audit-logs?resource_id={t}     who did what
+  5 logs: node_failed, node_blocked, llm_failed, tool_failed, input_guard_flagged
+
+  degraded values: classification:rules, intake:rules, reflection:skipped,
+  communication:template, investigation:tools_unavailable,
+  knowledge:search_unavailable, resolution:llm_unavailable
+
+---------------------------------------------------------------------
+KNOWN PROBLEMS (see 05_PROBLEMS_AND_DECISIONS.md)
+---------------------------------------------------------------------
+  P1 FIXED in code: AI leaves refund amount empty, approver types it
+     (POST decision with refund_amount). Not yet re-measured.
+  P2 PARTLY FIXED: safety/legal/fraud/manager escalate first; rude-agent and
+     out-of-scope can still end as awaiting_customer
+  P3 wrong_item policy missed (score 0.337 < 0.40)
+  P6 server restart can leave an execution stuck "running"
+  P7 customer reply does not restart the workflow
+  P9 Streamlit reload logs the user out
+  Live eval (Gemini, 14 cases, BEFORE the P1/P2 changes): classification 1.0, routing 0.357,
+  resolution quality 1.0, compliance 0.6, injection block 1.0.
+
+---------------------------------------------------------------------
+IF SOMETHING IS WRONG
+---------------------------------------------------------------------
+  Every ticket escalates     -> LLM key/quota/model; check "degraded" + logs
+  Search finds nothing       -> no active docs, or scores < 0.40; rebuild-index
+  Ticket stuck under_review  -> an active execution; reaper missing (P6)
+  409 on approve             -> already decided
+  403 on approve             -> refund above limit, needs admin
+  Tests skipped              -> MongoDB not reachable
+  Change embedding model     -> set EMBEDDING_MODEL, restart, POST /documents/rebuild-index
+
+---------------------------------------------------------------------
+FILES
+---------------------------------------------------------------------
+  00_INDEX  01_GETTING_STARTED  02_TUTORIAL_HOW_IT_WORKS
+  03_SYSTEM_DESIGN_AND_ARCHITECTURE  04_TECH_STACK_DEEP_DIVE
+  05_PROBLEMS_AND_DECISIONS  06_INTERVIEW_PREP  07_MCP_API_REFERENCE
+  08_TESTING_OPERATIONS_TROUBLESHOOTING  09_PROJECT_SUMMARY
+  10_STUDY_ROADMAP  11_CODE_MAP  12_CUSTOMER_GUIDE  13_ADMIN_GUIDE
+  14_SUPPORT_AGENT_GUIDE  QUICK_REFERENCE.txt

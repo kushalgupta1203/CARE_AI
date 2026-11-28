@@ -1,0 +1,213 @@
+=====================================================================
+CARE AI - APPLICATION SCOPE
+Agentic AI Customer Grievance Management System
+=====================================================================
+
+1. WHAT IS CARE AI?
+-------------------
+CARE AI is a customer grievance management application powered by a
+multi-agent AI engine. Customers raise complaints about products or services;
+the system classifies them, investigates the customer's history, looks up the
+relevant company policies, recommends a resolution, checks that
+recommendation for policy compliance, and then waits for a human to approve it
+before anything is executed.
+
+It is not a simple RAG chatbot. Retrieval over policy documents is one
+component of a larger resolution engine that is observable, measurable and
+auditable, so every AI decision can be inspected and explained.
+
+2. WHO USES IT?
+---------------
+Customer
+  Submits and tracks their own grievances.
+Support Agent
+  Investigates and manages grievances, reviews AI recommendations.
+Administrator
+  Manages users, policies, approvals and analytics; assigns grievances to
+  support agents and monitors their performance.
+
+3. WHAT THE APPLICATION DOES
+----------------------------
+
+A. Authentication and user management
+   - Registration and login with JWT (access + refresh tokens).
+   - Secure password hashing (Argon2/bcrypt).
+   - Role-based access control (customer, support agent, admin).
+   - Token expiry and revocation.
+   - User profile management.
+   - Audit trail of security events.
+
+B. Grievance management
+   Customers can:
+   - Submit a grievance with category, description and attachments/images.
+   - View their grievance history and track ticket status.
+   - Reply to requests for additional information.
+   - Reopen eligible grievances.
+   - Give feedback on the resolution.
+   Support staff and admins can:
+   - View and filter all grievances (category, priority, severity, status).
+   - Assign grievances to support agents.
+   - View customer history.
+   - Add internal notes.
+   - Escalate grievances.
+   - Approve or reject proposed resolutions.
+   - View a complete timeline of each grievance.
+   Every grievance has a unique ticket ID and a full status history.
+
+C. Agentic AI engine (LangGraph + LangChain)
+   A team of specialized agents processes each grievance:
+   - Intake Agent: extracts and validates grievance information.
+   - Classification Agent: determines category, severity and priority.
+   - Investigation Agent: reviews customer and transaction history.
+   - Knowledge Agent: retrieves relevant policies using RAG, with citations.
+   - Resolution Agent: recommends possible resolutions.
+   - Compliance Agent: validates recommendations against policy.
+   - Communication Agent: drafts customer-facing responses.
+   - Escalation Agent: flags unresolved or high-risk cases.
+   The design is hybrid: some steps are deterministic rules, some are
+   LLM-powered, and some share common tools.
+
+D. Agentic AI engineering capabilities
+   - Multi-agent orchestration and handoffs between agents.
+   - Tool calling against backend functions.
+   - Dynamic routing and conditional workflow paths.
+   - Shared structured state between agents.
+   - Short-term memory (within a workflow) and long-term memory (past
+     customer interactions).
+   - Human-in-the-loop: the workflow pauses for an authenticated human
+     approval, then resumes.
+   - Reflection (the agent reviews its own recommendation).
+   - Retry and fallback handling for failed tools or unavailable LLMs.
+   - Checkpointing to save and resume workflows.
+   - Pydantic-enforced structured outputs.
+   - Confidence scoring on decisions.
+
+   Safety and control:
+   - Input guardrails: prompt-injection detection, input validation.
+   - Output guardrails: schema validation, no leakage of system prompts,
+     detection of unsupported claims, policy violations and abusive content.
+   - Tool guardrails: agents can only recommend sensitive actions. For
+     example, an agent may recommend a refund but cannot approve one above
+     the configured limit, and cannot change permissions or delete records.
+   - Execution limits: maximum iterations, LLM calls, timeout, token budget
+     and retry limits.
+   - Idempotency: retries never create duplicate actions or service requests.
+
+   Evaluation:
+   - Classification accuracy, retrieval precision/recall, resolution quality,
+     policy compliance, tool success rate, human approval/rejection rate and
+     average resolution time.
+
+E. Document intelligence and RAG
+   - Upload and delete documents: PDF, DOCX, TXT, CSV, XLSX.
+   - Typical content: warranty, refund and replacement policies, SOPs,
+     product manuals, FAQs, escalation policies, SLAs.
+   - Pipeline: extraction, cleaning and chunking, Sentence Transformer
+     embeddings, FAISS indexing, retrieval with cited sources.
+   - Document version management and re-indexing on update.
+   - Metadata filtering and document-level access control.
+   - Retrieval confidence assessment and a "no answer" fallback when
+     evidence is insufficient.
+
+F. Observability and monitoring
+   Everything that happens to a grievance can be inspected:
+   - API requests, latency, errors.
+   - Authentication events.
+   - LangGraph nodes, transitions and checkpoints.
+   - Agent inputs, outputs and durations.
+   - LLM model, token usage and latency.
+   - Retrieved chunks, relevance and sources.
+   - Tool executions, failures and retries.
+   - Guardrail blocks and violations.
+   - Human approvals, rejections and modifications.
+   - Business metrics: resolution time, SLA breaches.
+   Tooling: LangSmith (AI tracing), structured logging, OpenTelemetry;
+   Prometheus and Grafana in a later phase. Sensitive data (passwords, tokens,
+   full documents, unnecessary PII) is redacted from logs and traces.
+
+4. END-TO-END WORKFLOW
+----------------------
+1. Customer submits a grievance in the Streamlit portal.
+2. FastAPI authenticates the user, validates input and stores the ticket.
+3. The LangGraph workflow runs: Intake -> Classification -> Investigation ->
+   Knowledge/RAG -> Resolution -> Compliance.
+4. The proposed resolution is stored separately and the workflow pauses for
+   human approval.
+5. An authorized support agent or admin approves, rejects or modifies it.
+6. On approval, the workflow resumes and executes the approved action.
+7. The Communication Agent drafts the customer response.
+8. The customer sees the update, can reply, reopen or leave feedback.
+9. Every step is logged, traced and auditable.
+
+5. SYSTEM ARCHITECTURE
+----------------------
+Streamlit frontend (customer / support / admin)
+        |
+FastAPI backend (JWT, RBAC, APIs, validation, business logic)
+        |
+LangGraph orchestration (agents, tools, guardrails, checkpoints)
+        |
+MongoDB (users, grievances, approvals, logs, workflow state)
+FAISS + documents (embeddings, indexes, policies, manuals)
+        |
+Observability layer (LangSmith, logging, tracing, metrics)
+
+Key rule: FastAPI owns authentication, authorization and business rules.
+LangGraph only orchestrates AI reasoning and approved tool execution. The
+frontend never calls privileged AI tools directly.
+
+6. DATA STORED (MongoDB)
+------------------------
+users, grievances, grievance_messages, grievance_attachments,
+agent_executions, agent_approvals, knowledge_documents, knowledge_chunks,
+audit_logs, refresh_tokens, feedback.
+
+7. TECHNOLOGY STACK
+-------------------
+Python 3.12, FastAPI, Streamlit, MongoDB, JWT
+LangGraph, LangChain, tool calling, multi-agent, human-in-the-loop
+FAISS, Sentence Transformers, RAG, document processing
+Guardrails, LangSmith, structured logging, tracing, evaluation
+Local deployment in a virtual environment; no Docker initially.
+LLM: Gemini by default, with a provider-independent design so Ollama
+(Qwen/Gemma) can be swapped in.
+
+8. DEVELOPMENT PHASES
+---------------------
+Phase 1 - Functional MVP
+  JWT + RBAC, role dashboards, grievance creation and tracking, MongoDB,
+  LangGraph workflow, classification and resolution agents, basic FAISS RAG,
+  human approval, basic tracing and logging.
+Phase 2 - Advanced Agentic AI
+  Multi-agent collaboration, dynamic routing, tool calling and handoffs,
+  guardrails, reflection and retry, persistent checkpointing, long-term
+  customer context, document versioning and metadata filtering, LangSmith
+  tracing and evaluation.
+Phase 3 - Production-oriented
+  SLA monitoring and auto-escalation, background processing, hybrid RAG and
+  reranking, advanced evaluation, cost/token monitoring, Prometheus/Grafana,
+  PII detection and redaction, advanced analytics, resilience and load testing.
+
+9. FIRST-VERSION DELIVERABLE
+----------------------------
+JWT + RBAC; customer, support and admin users; complete grievance lifecycle;
+AI classification; customer investigation; policy-based RAG; resolution
+recommendations; compliance checks; human approval; LangGraph workflow with
+tool calling and checkpointing; input/output/tool guardrails; short-term and
+persistent memory; LangSmith + structured logging; basic analytics dashboard;
+Streamlit-only frontend.
+
+10. OUT OF SCOPE (INITIALLY)
+----------------------------
+- Docker, Kubernetes, Redis, Celery or other separate infrastructure.
+- Microservices (the app is a modular monolith).
+- Frontends other than Streamlit.
+- Prometheus/Grafana dashboards, PII detection and hybrid RAG (later phases).
+- Autonomous execution of sensitive actions without human approval.
+
+11. NON-FUNCTIONAL GOALS
+------------------------
+Security, reliability, performance, scalability through modularity,
+auditability of every important action, explainability (sources shown behind
+AI recommendations), privacy, consistency (no duplicate actions),
+maintainability and thorough testing (unit, integration, agent evaluation).
